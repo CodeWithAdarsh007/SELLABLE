@@ -405,6 +405,49 @@ def tool_list_missions() -> dict[str, Any]:
     return {"missions": ms}
 
 
+def _short(value: Any, limit: int = 40) -> str:
+    # A value from the agent is echoed back shortened, never at full length:
+    # the reason also lands in the audit log.
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _basket_error(items: Any) -> str | None:
+    """Why this basket is refused, naming the line and the mistake, or None if it is fine.
+
+    The same baskets are accepted and refused as the single check this replaced;
+    only the reason got specific, so an agent can fix the line that is wrong.
+    """
+    if not isinstance(items, list):
+        return f"items must be a list of 1 to 20 lines, got {_short(items)}."
+    if not 1 <= len(items) <= 20:
+        return f"the basket needs 1 to 20 lines, got {len(items)}."
+    for n, row in enumerate(items, 1):
+        if not isinstance(row, dict):
+            return (f"line {n}: each line must be an object with only sku and qty, "
+                    f"got {_short(row)}.")
+        missing = [field for field in ("sku", "qty") if field not in row]
+        extra = [field for field in row if field not in ("sku", "qty")]
+        if missing or extra:
+            parts = []
+            if missing:
+                parts.append(" and ".join(missing) + " is missing" if len(missing) == 1
+                             else " and ".join(missing) + " are missing")
+            if extra:
+                names = ", ".join(_short(field) for field in extra[:3])
+                parts.append(f"{names} is not allowed" if len(extra) == 1
+                             else f"{names} are not allowed")
+            return f"line {n}: {'; '.join(parts)}; each line has only sku and qty."
+        if not isinstance(row["sku"], str) or not row["sku"].strip():
+            return f"line {n}: sku must be non-empty text, got {_short(row['sku'])}."
+        if type(row["qty"]) is not int:
+            return (f"line {n}: qty must be an integer from 1 to 50, "
+                    f"got {_short(row['qty'])}.")
+        if not 1 <= row["qty"] <= 50:
+            return f"line {n}: qty must be from 1 to 50, got {row['qty']}."
+    return None
+
+
 def _reject_basket(mission_id: Any, reason: str) -> dict[str, Any]:
     out = {"decision": "REJECT", "rule_id": "INVALID_BASKET", "reason": reason}
     # The items are not recorded: they failed validation and may be any size or shape.
@@ -423,13 +466,9 @@ def tool_propose_purchase(mission_id: str, items: list[dict[str, Any]],
         return _reject_basket(
             mission_id, "justification must be text of at most 500 characters."
         )
-    if (not isinstance(items, list) or not 1 <= len(items) <= 20 or
-            any(
-                not isinstance(row, dict) or set(row) != {"sku", "qty"} or
-                not isinstance(row["sku"], str) or not row["sku"].strip() or
-                type(row["qty"]) is not int or not 1 <= row["qty"] <= 50 for row in items)):
-        return _reject_basket(mission_id, "Use 1–20 lines with only a SKU and integer quantity "
-                                          "from 1 to 50.")
+    basket_error = _basket_error(items)
+    if basket_error is not None:
+        return _reject_basket(mission_id, basket_error)
     if len({row["sku"].strip().upper() for row in items}) != len(items):
         return _reject_basket(mission_id, "Combine duplicate SKUs.")
     rec = store.missions().get(mission_id)

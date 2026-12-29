@@ -460,6 +460,45 @@ def test_invalid_baskets_are_rejected_and_audited(setup):
     assert ok["decision"] == "APPROVE", ok
 
 
+def test_invalid_basket_reason_names_the_line_and_the_mistake(setup):
+    # One test per row of issue #487's table: the reason must say which line
+    # is wrong and what is wrong with it, not one message for every mistake.
+    c, mid, home = setup
+    sku = cheapest(c, "books")
+    cases = [
+        ([], "the basket needs 1 to 20 lines, got 0."),
+        ([{"sku": sku}], "line 1: qty is missing"),
+        ([{"sku": sku, "quantity": 1}], "line 1: qty is missing; 'quantity' is not allowed"),
+        ([{"sku": sku, "qty": 0}], "line 1: qty must be from 1 to 50, got 0."),
+        ([{"sku": sku, "qty": 999}], "line 1: qty must be from 1 to 50, got 999."),
+        ([{"sku": sku, "qty": 1.0}], "line 1: qty must be an integer from 1 to 50, got 1.0."),
+        # In a longer basket the agent can tell which line to fix.
+        ([{"sku": sku, "qty": 1}, {"sku": sku, "qty": 999}],
+         "line 2: qty must be from 1 to 50, got 999."),
+    ]
+    for items, expected in cases:
+        r = c.tool("propose_purchase", mission_id=mid, items=items)
+        assert r["decision"] == "REJECT" and r["rule_id"] == "INVALID_BASKET", (items, r)
+        assert expected in r["reason"], (items, r)
+        assert "approval_id" not in r
+
+    # A value from the agent is shown shortened, in the reply and the audit log.
+    long_qty = "9" * 200
+    r = c.tool("propose_purchase", mission_id=mid, items=[{"sku": sku, "qty": long_qty}])
+    assert r["decision"] == "REJECT" and r["rule_id"] == "INVALID_BASKET"
+    assert "line 1: qty must be an integer from 1 to 50" in r["reason"]
+    assert "…" in r["reason"] and long_qty not in r["reason"]
+
+    log = (home / "audit.jsonl").read_text(encoding="utf-8")
+    assert long_qty not in log
+    bodies = [json.loads(line)["body"] for line in log.splitlines()]
+    invalid = [b for b in bodies if b.get("rule_id") == "INVALID_BASKET"]
+    assert len(invalid) == len(cases) + 1
+    for body, (_, expected) in zip(invalid, cases, strict=False):
+        assert expected in body["reason"]
+    assert c.tool("verify_audit_log")["ok"] is True
+
+
 def test_propose_purchase_rejection_reasons_name_bad_field(setup):
     c, mid, home = setup
     sku = cheapest(c, "books")
@@ -478,7 +517,7 @@ def test_propose_purchase_rejection_reasons_name_bad_field(setup):
 
     r_items = c.tool("propose_purchase", mission_id=mid, items=[], justification="ok")
     assert r_items["decision"] == "REJECT" and r_items["rule_id"] == "INVALID_BASKET"
-    assert r_items["reason"] == "Use 1–20 lines with only a SKU and integer quantity from 1 to 50."
+    assert r_items["reason"] == "the basket needs 1 to 20 lines, got 0."
 
     log = (home / "audit.jsonl").read_text(encoding="utf-8")
     assert long_justification not in log
