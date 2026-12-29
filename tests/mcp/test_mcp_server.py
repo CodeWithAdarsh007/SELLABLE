@@ -489,11 +489,20 @@ def test_invalid_basket_reason_names_the_line_and_the_mistake(setup):
     assert "line 1: qty must be an integer from 1 to 50" in r["reason"]
     assert "…" in r["reason"] and long_qty not in r["reason"]
 
+    # A huge integer qty is shortened too, so the reason and the audit log
+    # stay small; a normal value like 999 above still shows in full.
+    huge_qty = int("9" * 4000)
+    r = c.tool("propose_purchase", mission_id=mid, items=[{"sku": sku, "qty": huge_qty}])
+    assert r["decision"] == "REJECT" and r["rule_id"] == "INVALID_BASKET"
+    assert "line 1: qty must be from 1 to 50, got 9999" in r["reason"]
+    assert "…" in r["reason"] and len(r["reason"]) < 100
+
     log = (home / "audit.jsonl").read_text(encoding="utf-8")
     assert long_qty not in log
+    assert "9" * 4000 not in log
     bodies = [json.loads(line)["body"] for line in log.splitlines()]
     invalid = [b for b in bodies if b.get("rule_id") == "INVALID_BASKET"]
-    assert len(invalid) == len(cases) + 1
+    assert len(invalid) == len(cases) + 2
     for body, (_, expected) in zip(invalid, cases, strict=False):
         assert expected in body["reason"]
     assert c.tool("verify_audit_log")["ok"] is True

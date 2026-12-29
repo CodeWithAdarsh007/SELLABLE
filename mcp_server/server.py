@@ -444,7 +444,7 @@ def _basket_error(items: Any) -> str | None:
             return (f"line {n}: qty must be an integer from 1 to 50, "
                     f"got {_short(row['qty'])}.")
         if not 1 <= row["qty"] <= 50:
-            return f"line {n}: qty must be from 1 to 50, got {row['qty']}."
+            return f"line {n}: qty must be from 1 to 50, got {_short(row['qty'])}."
     return None
 
 
